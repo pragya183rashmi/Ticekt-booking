@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Concurrent Ticket Booking · Seat Lock Demo</title>
+  <style>
+    :root{
+      --bg1:#0f2027; --bg2:#203a43; --accent:#ff7a59; --muted:rgba(255,255,255,0.65);
+      --seat-size:46px; --gap:12px; --radius:10px;
+    }
+    *{box-sizing:border-box;font-family:Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial}
+    html,body{height:100%;margin:0}
+    body{
+      background: radial-gradient(1200px 600px at 10% 10%, rgba(255,122,89,0.08), transparent),
+                  linear-gradient(120deg,var(--bg1),var(--bg2));
+      color:#fff; display:flex; align-items:center; justify-content:center; padding:28px;
+    }
+    .card{
+      width:100%; max-width:1100px; background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.02));
+      border-radius:18px; padding:28px; box-shadow: 0 10px 30px rgba(2,6,23,0.6); backdrop-filter: blur(6px);
+      display:grid; grid-template-columns: 360px 1fr; gap:28px; align-items:start;
+    }
+    header{display:flex; gap:12px; align-items:center}
+    .logo{width:56px;height:56px;border-radius:12px;background:linear-gradient(135deg,var(--accent),#ffd166);display:flex;align-items:center;justify-content:center;color:#1b1b1b;font-weight:700}
+    h1{margin:0;font-size:20px}
+    p.lead{margin:6px 0 0;color:var(--muted);font-size:13px}
+
+    /* left pane */
+    .controls{padding:14px;background:linear-gradient(180deg, rgba(255,255,255,0.01), rgba(255,255,255,0.00)); border-radius:12px}
+    .user-row{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+    input#userName{flex:1;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:inherit}
+    button#reset{padding:10px 12px;border-radius:10px;border:none;background:transparent;color:var(--muted);cursor:pointer}
+    .legend{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+    .legend .item{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted)}
+    .swatch{width:18px;height:18px;border-radius:5px}
+    .swatch.available{background:rgba(255,255,255,0.06);border:1px dashed rgba(255,255,255,0.03)}
+    .swatch.locked{background:linear-gradient(90deg,#ffd166,#ff7a59);}
+    .swatch.booked{background:linear-gradient(90deg,#7ee8fa,#80ffdb)}
+    .info{margin-top:16px;color:var(--muted);font-size:13px;line-height:1.45}
+
+    /* right pane - stage */
+    .stage{padding:18px;border-radius:12px;background:linear-gradient(180deg, rgba(0,0,0,0.02), rgba(0,0,0,0.03));}
+    .screen{height:58px;background:linear-gradient(180deg,#ffffff10,#ffffff06);display:flex;align-items:center;justify-content:center;border-radius:10px;margin-bottom:16px;color:var(--muted);font-weight:600}
+    .seats{
+      display:grid; grid-template-columns: repeat(12, var(--seat-size)); gap:var(--gap); justify-content:center; padding:10px;
+    }
+    .seat{
+      width:var(--seat-size); height:var(--seat-size); border-radius:8px; display:flex;align-items:center;justify-content:center;font-size:12px;cursor:pointer; user-select:none; transition:transform .12s ease, box-shadow .12s ease;
+      background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.04);
+    }
+    .seat:hover{transform:translateY(-6px); box-shadow:0 8px 18px rgba(0,0,0,0.45)}
+    .seat.available{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));}
+    .seat.locked{background:linear-gradient(90deg,#ffd166,#ff7a59); color:#1b1b1b; font-weight:700;}
+    .seat.booked{background:linear-gradient(90deg,#7ee8fa,#80ffdb); color:#052a2a; font-weight:700; cursor:default}
+
+    .seat .meta{font-size:10px;opacity:0.9}
+    .controls-row{display:flex;gap:8px;align-items:center;margin-top:12px}
+
+    .cart{margin-top:14px;padding:12px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,0.01),transparent)}
+    .cart h3{margin:0 0 8px 0;font-size:14px}
+    .cart .items{display:flex;flex-direction:column;gap:8px}
+    .btn{padding:10px 14px;border-radius:10px;border:none;background:var(--accent);color:#1b1b1b;font-weight:700;cursor:pointer}
+    .btn.secondary{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted)}
+
+    footer.small{font-size:12px;color:var(--muted);margin-top:12px}
+
+    /* responsive */
+    @media (max-width:900px){
+      .card{grid-template-columns:1fr;}
+      .stage{order:2}
+    }
+  </style>
+</head>
+<body>
+  <div class="card" role="application" aria-label="Seat booking">
+    <div>
+      <header>
+        <div class="logo">TB</div>
+        <div>
+          <h1>Live Seat Booking — Lock & Checkout</h1>
+          <p class="lead">Interactive demo showing seat-locking (multi-tab sync). Locks expire automatically.</p>
+        </div>
+      </header>
+
+      <div class="controls" style="margin-top:14px">
+        <div class="user-row">
+          <input id="userName" placeholder="Your name (shows as locker)" aria-label="Your name" />
+          <button id="reset" title="Reset demo">Reset</button>
+        </div>
+
+        <div class="legend" aria-hidden="false">
+          <div class="item"><div class="swatch available"></div> Available</div>
+          <div class="item"><div class="swatch locked"></div> Locked (temporary)</div>
+          <div class="item"><div class="swatch booked"></div> Booked</div>
+        </div>
+
+        <div class="info">
+          Open this page in multiple tabs to test concurrency. When a seat is clicked it becomes locked for 60 seconds for that tab only — other tabs will see it as locked and cannot take it until lock expires or owner confirms booking.
+        </div>
+
+        <div class="cart" style="margin-top:16px">
+          <h3>Your Selection</h3>
+          <div class="items" id="cartItems">(no seats selected)</div>
+          <div style="display:flex;gap:8px;margin-top:12px">
+            <button class="btn" id="confirmBtn">Confirm & Buy</button>
+            <button class="btn secondary" id="clearBtn">Clear Selection</button>
+          </div>
+          <div class="small" style="margin-top:10px;color:var(--muted);font-size:13px">Note: bookings are stored in localStorage for demo purposes.</div>
+        </div>
+
+      </div>
+    </div>
+
+    <div>
+      <div class="stage">
+        <div class="screen">SCREEN</div>
+        <div class="seats" id="seatsGrid" role="grid" aria-label="Seat map"></div>
+
+        <div class="controls-row">
+          <div style="flex:1;color:var(--muted)"><strong id="statusLine">Status:</strong> <span id="statusDetail">Ready</span></div>
+          <div style="text-align:right"><button class="btn secondary" id="showAll">Show state JSON</button></div>
+        </div>
+
+        <div id="jsonDump" style="display:none;margin-top:12px;color:var(--muted);font-size:13px;white-space:pre-wrap;max-height:200px;overflow:auto"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Single-file front-end demo of seat locking using BroadcastChannel + localStorage.
+    // Works across multiple tabs in the same origin. For real concurrency use a server + WebSockets.
+
+    const ROWS = 6, COLS = 12; // 72 seats
+    const LOCK_TIMEOUT = 60_000; // 60 seconds
+
+    const channel = new BroadcastChannel('ticket_channel_v1');
+    const clientId = crypto.getRandomValues(new Uint32Array(2)).join('-');
+
+    // initial state format: { seats: { id: { status: 'available'|'locked'|'booked', lock:{owner,clientId,expires}, bookedBy } } }
+    const STORAGE_KEY = 'seat_state_demo_v1';
+
+    const seatsGrid = document.getElementById('seatsGrid');
+    const cartItems = document.getElementById('cartItems');
+    const confirmBtn = document.getElementById('confirmBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const userNameInput = document.getElementById('userName');
+    const statusLine = document.getElementById('statusLine');
+    const statusDetail = document.getElementById('statusDetail');
+    const showAll = document.getElementById('showAll');
+    const jsonDump = document.getElementById('jsonDump');
+    const resetBtn = document.getElementById('reset');
+
+    // Create default state if not present
+    function createInitialState(){
+      const seats = {};
+      let n=0;
+      for(let r=0;r<ROWS;r++){
+        for(let c=0;c<COLS;c++){
+          const id = `R${r+1}C${c+1}`;
+          seats[id] = { status:'available', lock:null, bookedBy:null };
+        }
+      }
+      return { seats, updatedAt:Date.now() };
+    }
+
+    function readState(){
+      try{
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if(!raw) return createInitialState();
+        const obj = JSON.parse(raw);
+        // clean expired locks
+        const now = Date.now();
+        for(const sid in obj.seats){
+          const s = obj.seats[sid];
+          if(s.lock && s.lock.expires <= now){
+            s.lock = null;
+            if(s.status === 'locked') s.status = 'available';
+          }
+        }
+        return obj;
+      }catch(e){ console.error(e); return createInitialState(); }
+    }
+
+    function writeState(state, broadcast=true){
+      state.updatedAt = Date.now();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if(broadcast) channel.postMessage({type:'stateUpdate', state});
+    }
+
+    // Render seats
+    function render(){
+      const state = readState();
+      seatsGrid.innerHTML = '';
+      for(const id of Object.keys(state.seats)){
+        const s = state.seats[id];
+        const el = document.createElement('div');
+        el.className = 'seat '+s.status;
+        el.setAttribute('data-seat', id);
+        el.setAttribute('role','button');
+        el.setAttribute('aria-pressed', s.status!=='available');
+        el.innerHTML = `<div>${id.split('C')[0].replace('R','R')}<div style='font-size:10px;margin-top:4px'>${id.split('C')[1]}</div></div>`;
+
+        if(s.status==='locked'){
+          const timer = document.createElement('div');
+          timer.className = 'meta';
+          const tleft = Math.max(0, s.lock.expires - Date.now());
+          timer.textContent = `${s.lock.owner||'User'} • ${Math.ceil(tleft/1000)}s`;
+          el.appendChild(timer);
+        }
+        if(s.status==='booked'){
+          const meta = document.createElement('div'); meta.className='meta'; meta.textContent = `BOOKED • ${s.bookedBy||'—'}`; el.appendChild(meta);
+        }
+
+        el.addEventListener('click', ()=>seatClicked(id));
+        seatsGrid.appendChild(el);
+      }
+      updateCartUI();
+    }
+
+    // Helpers
+    function getUserName(){ return (userNameInput.value || 'Guest').trim(); }
+
+    function seatClicked(id){
+      const state = readState();
+      const s = state.seats[id];
+      if(s.status==='booked'){
+        setStatus('Seat already booked', 'warn');
+        return;
+      }
+      // if available -> try to lock
+      if(s.status==='available'){
+        lockSeat(id);
+        return;
+      }
+      // if locked
+      if(s.status==='locked'){
+        // if locked by me -> toggle selection (unlock)
+        if(s.lock && s.lock.clientId === clientId){
+          // already locked by me, toggle unlock
+          unlockSeat(id);
+        }else{
+          setStatus(`Locked by ${s.lock?.owner||'someone else'}`, 'info');
+        }
+      }
+    }
+
+    function lockSeat(id){
+      const state = readState();
+      const s = state.seats[id];
+      const now = Date.now();
+      // double-check lock hasn't been set by others (read-after-read)
+      if(s.status==='available' || (s.lock && s.lock.expires<=now)){
+        s.status = 'locked';
+        s.lock = { owner: getUserName(), clientId, expires: now + LOCK_TIMEOUT };
+        writeState(state);
+        setStatus(`Locked ${id} for you — expires in ${LOCK_TIMEOUT/1000}s`,'ok');
+        render();
+      }else{
+        setStatus('Failed to lock (already locked)', 'warn');
+      }
+    }
+
+    function unlockSeat(id){
+      const state = readState();
+      const s = state.seats[id];
+      if(s.lock && s.lock.clientId === clientId){
+        s.lock = null; s.status = 'available';
+        writeState(state);
+        setStatus(`${id} unlocked`,'ok');
+        render();
+      }
+    }
+
+    function confirmSelection(){
+      const state = readState();
+      const toBook = Object.keys(state.seats).filter(id=>{
+        const s = state.seats[id];
+        return s.status==='locked' && s.lock && s.lock.clientId===clientId;
+      });
+      if(!toBook.length){ setStatus('No locked seats by you to confirm', 'warn'); return; }
+      toBook.forEach(id=>{
+        const s = state.seats[id];
+        s.status = 'booked';
+        s.bookedBy = getUserName();
+        s.lock = null;
+      });
+      writeState(state);
+      setStatus(`Confirmed ${toBook.length} seat(s). Thank you!`,'ok');
+      render();
+    }
+
+    function clearSelection(){
+      const state = readState();
+      let changed=false;
+      for(const id in state.seats){
+        const s=state.seats[id];
+        if(s.status==='locked' && s.lock && s.lock.clientId===clientId){ s.lock=null; s.status='available'; changed=true; }
+      }
+      if(changed) writeState(state);
+      setStatus('Cleared your locks', 'ok');
+      render();
+    }
+
+    function updateCartUI(){
+      const state = readState();
+      const myLocked = Object.keys(state.seats).filter(id=>{
+        const s=state.seats[id]; return s.status==='locked' && s.lock && s.lock.clientId===clientId;
+      });
+      if(myLocked.length===0){ cartItems.textContent='(no seats selected)'; }
+      else{
+        cartItems.innerHTML = myLocked.map(id=>`<div>${id}</div>`).join('');
+      }
+    }
+
+    function setStatus(text, type){ statusDetail.textContent = text; }
+
+    // Periodic tick: update timers on UI and expire locks on local copy
+    setInterval(()=>{
+      const state = readState();
+      // expire locks if passed (write will clear expired on read too)
+      let needWrite=false;
+      const now = Date.now();
+      for(const id in state.seats){
+        const s=state.seats[id];
+        if(s.lock && s.lock.expires <= now){ s.lock = null; if(s.status==='locked') s.status='available'; needWrite=true; }
+      }
+      if(needWrite) writeState(state);
+      // re-render timers
+      render();
+    }, 1000);
+
+    // Broadcast channel handling
+    channel.onmessage = (ev)=>{
+      const msg = ev.data;
+      if(!msg) return;
+      if(msg.type === 'stateUpdate' && msg.state){
+        // merge by last-updated
+        const local = readState();
+        if(!local.updatedAt || (msg.state.updatedAt && msg.state.updatedAt > local.updatedAt)){
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(msg.state));
+          render();
+        }
+      }
+    };
+
+    // UI bindings
+    confirmBtn.addEventListener('click', confirmSelection);
+    clearBtn.addEventListener('click', clearSelection);
+    showAll.addEventListener('click', ()=>{
+      const s = readState();
+      jsonDump.style.display = jsonDump.style.display==='none' ? 'block' : 'none';
+      jsonDump.textContent = JSON.stringify(s, null, 2);
+    });
+    resetBtn.addEventListener('click', ()=>{
+      if(confirm('Reset demo state for all tabs?')){
+        const s = createInitialState(); writeState(s); render();
+      }
+    });
+
+    userNameInput.addEventListener('input', ()=>{
+      setStatus('Name updated', 'info');
+    });
+
+    // initialize: ensure some seats pre-booked to demo
+    (function bootstrap(){
+      const s = readState();
+      // set a couple of booked seats on first use
+      let hasInit = localStorage.getItem('demo_inited_v1');
+      if(!hasInit){
+        const example = ['R1C1','R1C2','R2C6'];
+        example.forEach(id=>{ s.seats[id].status='booked'; s.seats[id].bookedBy='Alice'; });
+        localStorage.setItem('demo_inited_v1','1');
+        writeState(s);
+      }
+      render();
+    })();
+
+    // helpful note: instruct how to test concurrency across tabs
+    setTimeout(()=>{
+      statusDetail.textContent = 'Open another tab of this page to simulate other users (locks sync via BroadcastChannel)';
+    },900);
+
+  </script>
+</body>
+</html>
